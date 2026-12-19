@@ -2,6 +2,7 @@
 *.vms
 !colony-b7.vms
 !colony-b8.vms
+!colony-b9.vms
 
 # Generated previews and disassembly.
 farm-menu-preview.png

@@ -1806,22 +1806,25 @@ looktail:
 unsteered:
  bp keys,4,travel
 wander:
- ; Draw uniformly from 0..99 by rejecting the top 56 byte values.
+ ; Draw uniformly from 0..100 by masking to 7 bits and rejecting 101..127.
  callf random
+ and #127
  st attempt
  ld attempt
- sub #200
- bn psw,7,wander
+ sub #101
+ bp psw,7,wander_ready
+ br wander
+wander_ready:
  ld attempt
- sub #50
+ sub #75
  bp psw,7,travel
  ld attempt
- sub #74
+ sub #87
  bp psw,7,leftturn
  ld attempt
- sub #98
+ sub #99
  bp psw,7,right
- ; Remaining two outcomes turn around.
+ ; Two final outcomes turn around.
  br turnaround
 leftturn:
  dec heading

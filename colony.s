@@ -164,7 +164,7 @@ boot:
  mov #0,$17f
  mov #2,psw
  mov #$7f,sp
- mov #$ef,ocr
+ mov #$cd,ocr
  mov #0,stad
  mov #8,mcr
  mov #$80,vccr
@@ -379,7 +379,7 @@ write_flash_page:
  mov #2,psw
  st tmp
 flash_write_cleanup:
- mov #$ef,ocr
+ mov #$cd,ocr
  mov #0,psw
  mov #0,$6e
  mov #2,psw
@@ -397,7 +397,7 @@ read_flash_page:
  mov #0,$7d
  mov #$4d,ocr
  callf flashread
- mov #$ef,ocr
+ mov #$cd,ocr
  mov #2,psw
  mov #0,trl
  mov #$30,trh

@@ -1816,15 +1816,15 @@ wander:
  br wander
 wander_ready:
  ld attempt
- sub #65
+ sub #50
  bp psw,7,travel
  ld attempt
- sub #82
+ sub #70
  bp psw,7,leftturn
  ld attempt
- sub #99
+ sub #90
  bp psw,7,right
- ; Two final outcomes turn around.
+ ; The final ten outcomes turn around.
  br turnaround
 leftturn:
  dec heading

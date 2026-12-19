@@ -1,6 +1,7 @@
 # Waterbear ROM build artifacts; keep the current shareable build only.
 *.vms
 !colony-b7.vms
+!colony-b8.vms
 
 # Generated previews and disassembly.
 farm-menu-preview.png

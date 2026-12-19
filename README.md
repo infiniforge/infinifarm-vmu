@@ -1,11 +1,11 @@
 # InfiniFarm Micro
-A 48 × 32 living ant farm for the Dreamcast VMU. Load the included colony-b7.vms directly in a standalone VMU emulator, or build a fresh ROM from source. The executable includes the splash and farm menu, four saved farms, and reserved flash pages for snapshots.
+A 48 × 32 living ant farm for the Dreamcast VMU. Load the included colony-b8.vms directly in a standalone VMU emulator, or build a fresh ROM from source. The executable includes the splash and farm menu, four saved farms, and reserved flash pages for snapshots.
 
 ## Play
 The splash stays up for five seconds or until a button is pressed. Choose one of four farms with Up/Down. Release A before the eight-frame hold threshold to start that farm; hold A for eight menu frames to clear its saved slot. After five idle seconds, the highlighted farm starts automatically. A selected farm starts a fresh simulation immediately; the first autosave occurs after 100 simulation frames. Snapshot restoration is currently disabled while the flash-read path is repaired, so menu labels show EMPTY. The eight D-pad directions steer the selected ant while its autonomous movement can head in 16 directions. Tap a direction, A or B to select a random worker; the ring marks it. Hold A to force excavation in the current or requested direction. B returns to watching when a worker is selected. Hold B for eight simulation frames to mute; a fresh button press unmutes. Selection expires after 100 idle colony ticks. During a slide the controls and life cycle pause. Buried ants appear light against dark soil.
 
 ## Build
-Use [Waterbear 0.26.0](https://github.com/wtetzner/waterbear/releases/tag/v0.26.0) from this directory. The splash appears before farm setup; farm generation starts only after selecting a farm. Bitmap rows are copied directly to LCD memory to reduce startup delay.
+Use [Waterbear 0.26.0](https://github.com/wtetzner/waterbear/releases/tag/v0.26.0) from this directory. The splash appears before farm setup; farm generation starts only after selecting a farm.
 
     waterbear assemble colony.s -o colony.vms
 

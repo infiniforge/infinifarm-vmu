@@ -972,20 +972,9 @@ drawbitmap:
  mov #0,pageidx
  mov #0,yy
 drawrow:
- ; The LCD row base is constant across its six packed bytes.
- mov #0,trl
- mov #$30,trh
- ld yy
- and #15
- ldc
- st lcd
- mov #0,xbnk
- bn yy,4,draw_upper_bank
- inc xbnk
-draw_upper_bank:
  mov #0,col
- drawbyte:
- ; Reset the ROM table base before each absolute image-byte read.
+drawbyte:
+ ; address() needs TR at $3000, so restore the bitmap base before every LDC.
  ld screen
  be #1,draw_splash_byte
  mov #$20,trl
@@ -997,8 +986,24 @@ draw_splash_byte:
 draw_byte_read:
  ld pageidx
  ldc
+ st tmp
+ mov #0,trl
+ mov #$30,trh
+ mov #0,xx
+ ld col
+ st xx
+ ld xx
+ add xx
+ st xx
+ ld xx
+ add xx
+ st xx
+ ld xx
+ add xx
+ st xx
+ callf address
+ ld tmp
  st @r2
- inc lcd
  inc pageidx
  inc col
  ld col

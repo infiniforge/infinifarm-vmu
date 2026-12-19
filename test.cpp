@@ -12,14 +12,14 @@ int main(){
  int last=0, frames=0, peak=0, cave=0, oldmode=0, oldtick=0;
  int oldrow=0, oldcy=0, slideframes=0;
  bool previousSoil[1536]={};
- int buried=0, escaped=0, previous=0, limited=0, recycled=0, spill=0;
+ int buried=0, escaped=0, previous=0, limited=0;
  int dx[]={1,1,0,-1,-1,-1,0,1}, dy[]={0,1,1,1,0,-1,-1,-1};
  for(int k=0;k<250000000 && frames<12000;k++){
   v.runCycle();
   if(last==m[38])continue;
   last=m[38]; frames++;
-  int count=(m[11]-64)/3;
-  assert(count>=1 && count<=32);
+  int count=(m[11]-64)/4;
+  assert(count>=1 && count<=21);
   if(count>peak)peak=count;
   if(m[19])limited++;
   if(oldmode)assert(m[18]==oldtick);
@@ -36,7 +36,7 @@ int main(){
   auto toggle=[&](int x,int y){
    x=(x+48)%48; if(y>=0&&y<32)fb[x+y*48]^=65535;
   };
-  for(int a=64;a<m[11];a+=3){
+  for(int a=64;a<m[11];a+=4){
    int x=m[a]&63,y=m[a+1]&31;
    int d=(m[a+2]>>1)&7;
    if(m[14]==a){
@@ -58,8 +58,7 @@ int main(){
   }
   for(int j=0;j<1536;j++)previousSoil[j]=!fb[j];
   oldmode=m[37];oldtick=m[18];oldrow=m[24];oldcy=m[21];
-  recycled+=(m[41]-spill)&255;spill=m[41];
-  if(soil!=1233){printf("frame %d soil %d recycled %d\n",frames,soil,recycled);return 1;}
+  if(soil!=1056){printf("frame %d soil %d\n",frames,soil);return 1;}
   if(!m[37] && under)buried++;
   if(!m[37] && previous && !under)escaped++;
   previous=under;
@@ -70,7 +69,7 @@ int main(){
   if(frames==6)v.ram->writeByte_RAW(P3,0xdf);
   if(frames==7){assert(!m[14]);v.ram->writeByte_RAW(P3,0xff);}
  }
- printf("%d frames, peak %d, caves %d, buried frames %d, recoveries %d, throttled %d, recycled %d\n",frames,peak,cave,buried,escaped,limited,recycled);
+ printf("%d frames, peak %d, caves %d, buried frames %d, recoveries %d, throttled %d\n",frames,peak,cave,buried,escaped,limited);
  printf("%d one-row slide frames\n",slideframes);
  assert(frames==12000 && peak>1 && cave && slideframes && buried && escaped);
 }

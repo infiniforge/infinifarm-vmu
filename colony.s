@@ -62,7 +62,7 @@ mode=37
 frames=38
 buried=39
 attempt=40
-recycled=41
+entrycol=41
 sxcompare=42
 width=43
 remaining=44
@@ -90,7 +90,8 @@ valid1=40
 seq0=41
 seq1=42
 ants=$40
-endants=$7f
+; Four bytes per ant: packed body, last-step state, packed target X/Y.
+endants=$94
 .org 0
  jmpf boot
 ; BIOS flash page wrappers. The ROM returns to the next flash address.
@@ -241,7 +242,7 @@ nextant:
  bnz alive
  ; A sole worker does not age toward death; only colonies with 2+ can retire one.
  ld limit
- sub #ants+6
+ sub #ants+8
  bp psw,7,alive
  ld age
  add #64
@@ -253,6 +254,7 @@ nextant:
  bne sel,keepfocus
  mov #0,sel
 keepfocus:
+ dec limit
  dec limit
  dec limit
  dec limit
@@ -272,6 +274,11 @@ transfer:
  inc ptr
  ld @r1
  st @r0
+ inc probe
+ inc ptr
+ ld @r1
+ st @r0
+ dec ptr
  dec ptr
  dec ptr
  br checkend
@@ -281,7 +288,10 @@ alive:
  inc ptr
  inc ptr
  inc ptr
+ inc ptr
 checkend:
+ ld mode
+ bnz render
  ld ptr
  bne limit,nextant
  callf habitat
@@ -350,14 +360,15 @@ autosave_return:
 ; Keep one valid ant record even if a count update is lost or corrupted.
 ensure_one_ant:
  ld limit
- sub #ants+3
+ sub #ants+4
  bp psw,7,ensure_one_ant_reset
  ret
 ensure_one_ant_reset:
- mov #ants+3,limit
+ mov #ants+4,limit
  mov #24,ants
  mov #16,ants+1
  mov #0,ants+2
+ mov #$ff,ants+3
  ret
 
 ; Flash BIOS routines clobber ACC, TRL, TRH and r0; isolate and restore state.
@@ -449,7 +460,7 @@ save_p0_loop:
  bz save_write_ok_1
  jmpf save_failed
 save_write_ok_1:
- ; Page 1 holds terrain bytes 124..191 and all 64 ant bytes.
+ ; Page 1 holds terrain bytes 124..191 and the first 60 ant bytes.
  mov #1,page
  callf setpage
  mov #124,pageidx
@@ -478,12 +489,12 @@ save_p1_ants:
  bz save_write_ok_2
  jmpf save_failed
 save_write_ok_2:
- ; Page 2 contains resumable simulation state and checksum trailer.
+ ; Page 2 contains remaining ant bytes, simulation state and checksum trailer.
  mov #2,page
  callf setpage
  mov #$80,ptr
  mov #ants+60,probe
- mov #4,i
+ mov #24,i
 save_p2_ants:
  ld @r1
  st @r0
@@ -508,7 +519,7 @@ save_p2_ants:
  callf savemeta
  mov #frames,probe
  callf savemeta
- mov #recycled,probe
+ mov #entrycol,probe
  callf savemeta
  mov #row,probe
  callf savemeta
@@ -537,7 +548,7 @@ save_p2_ants:
  mov #$5a,acc
  st @r0
  inc ptr
-mov #103,i
+mov #83,i
 save_p2_fill:
  mov #$ff,acc
  st @r0
@@ -721,7 +732,7 @@ load_p1_terrain:
  inc pageidx
  ld pageidx
  bne #192,load_p1_terrain
- ; Restore 64 ant bytes and 18 state bytes from pages 1 and 2.
+ ; Restore 84 ant bytes and 18 state bytes from pages 1 and 2.
  mov #$c4,ptr
  mov #ants,probe
  mov #60,i
@@ -736,7 +747,7 @@ load_ants:
  callf read_flash_page
  mov #$80,ptr
  mov #ants+60,probe
- mov #4,i
+ mov #24,i
 load_p2_ants:
  ld @r0
  st @r1
@@ -744,10 +755,6 @@ load_p2_ants:
  inc probe
  dbnz i,load_p2_ants
  mov #limit,probe
- inc ptr
- inc ptr
- inc ptr
- inc ptr
  callf loadmeta
  mov #seed,probe
  callf loadmeta
@@ -763,7 +770,7 @@ load_p2_ants:
  callf loadmeta
  mov #frames,probe
  callf loadmeta
- mov #recycled,probe
+ mov #entrycol,probe
  callf loadmeta
  mov #row,probe
  callf loadmeta
@@ -836,7 +843,7 @@ validate_p1:
  callf setpage
  callf read_flash_page
  mov #$80,ptr
- mov #22,i
+ mov #42,i
 validate_p2sum:
  ld @r0
  add checksum
@@ -905,7 +912,7 @@ initfarm:
  mov #0,ttl
  mov #0,old
  mov #0,autosave
- mov #0,recycled
+ mov #255,entrycol
  mov #0,row
  mov #0,width
  mov #0,leftedge
@@ -926,17 +933,19 @@ clearfarmants:
  inc probe
  ld probe
  bne #endants,clearfarmants
- mov #ants+3,limit
+ mov #ants+4,limit
  mov #24,ants
  mov #16,ants+1
-; Clear and repaint the 48x32 terrain; the first six rows remain open sky.
+ mov #0,ants+2
+ mov #$ff,ants+3
+; Clear and repaint the 48x32 terrain; the first ten rows remain open sky.
  mov #0,yy
 initrow:
  mov #0,xx
  callf address
  mov #6,i
  ld yy
- sub #6
+ sub #10
  bp psw,7,sky
  mov #255,acc
  br fillrow
@@ -950,12 +959,12 @@ fillrow:
  ld yy
  bne #32,initrow
  mov #24,xx
- mov #6,yy
+ mov #10,yy
 shaft:
  callf flip
  inc yy
  ld yy
- bne #15,shaft
+ bne #19,shaft
  mov #23,xx
 nest:
  callf flip
@@ -1051,6 +1060,10 @@ menu_control:
  xor #255
  and keys
  st edge
+ ld edge
+ bz menu_entropy_done
+ callf input_entropy
+menu_entropy_done:
  ld keys
  st old
  ; A is deferred until release: a short press selects, a hold clears.
@@ -1149,7 +1162,7 @@ menu_start:
  jmpf simulation_frame
 
 
-; Event requests play short, distinct Timer 1 patterns. Collapse uses the lowest event pitch.
+; Event requests play short, distinct Timer 1 patterns; collapses are silent.
 sounddrop:
  ld mode
  bnz soundcollapse
@@ -1180,17 +1193,7 @@ sfxqueue:
  st sfxpending
  ret
 soundcollapse:
- ld muted
- bz soundcollapse_unmuted
- ret
-soundcollapse_unmuted:
- ; Match the colony's lowest pitch, also used for the low birth/drop note.
- mov #$c0,t1lr
- mov #$d0,t1lc
- mov #0,sfxkind
- mov #0,sfxpending
- mov #1,sfxlen
- mov #$50,t1cnt
+ ; Cave-ins are intentionally silent; repeated grains made this sound intrusive.
  ret
 
 sfxclock:
@@ -1301,6 +1304,27 @@ soundstop:
  mov #$10,t1cnt
  ret
 
+
+; Controller timing/state perturbs the simulation LFSR on each fresh input.
+input_entropy:
+ ld seed
+ xor keys
+ xor edge
+ xor tick
+ xor timer
+ st seed
+ ld seedhi
+ xor frames
+ xor slot
+ add seed
+ st seedhi
+ ld seed
+ or seedhi
+ bnz entropy_ready
+ mov #$a7,seedhi
+entropy_ready:
+ ret
+
 ; 16-bit Galois LFSR. Return whitened low byte.
 random:
  ld seedhi
@@ -1322,6 +1346,8 @@ rnddone:
 ; Bounds check works for underflow too. Zero = outside.
 inside:
  callf wrapx
+ ld yy
+ bp acc,7,outside
  ld yy
  sub #32
  bn psw,7,outside
@@ -1512,6 +1538,7 @@ paintnext:
  inc ptr
  inc ptr
  inc ptr
+ inc ptr
  ld ptr
  bne limit,paint
  ret
@@ -1522,6 +1549,7 @@ choose:
  and #31
  st attempt
  ld attempt
+ add attempt
  add attempt
  add attempt
  add #ants
@@ -1540,6 +1568,10 @@ control:
  xor #255
  and keys
  st edge
+ ld edge
+ bz control_entropy_done
+ callf input_entropy
+control_entropy_done:
  ld keys
  st old
  bz released
@@ -1655,6 +1687,7 @@ skipant:
  inc probe
  inc probe
  inc probe
+ inc probe
  ld probe
  bne limit,scan
  mov #0,acc
@@ -1663,66 +1696,171 @@ busy:
  mov #1,acc
  ret
 
-; Exchange a solid target with one open sky cell. Fall to first
-; support, skipping sealed columns. Reserve row zero for incoming soil.
+; Move each excavated pixel from its source to a random open column at the
+; top of the screen, then let it fall to the first support.
 dig:
  ld xx
  st nx
  ld yy
  st ny
-pickcolumn:
+dig_pick_column:
  callf random
  and #63
- st xx
+ st col
+ ld col
  sub #48
- bn psw,7,pickcolumn
+ bp psw,7,dig_scan_column
+ br dig_pick_column
+dig_scan_column:
  mov #48,j
-trycol:
- mov #1,yy
+dig_scan_top:
+ ld col
+ st xx
+ mov #0,yy
  callf readbit
- bz falling
- inc xx
- ld xx
- bne #48,morecols
- mov #0,xx
-morecols:
- dbnz j,trycol
- ; Saturated surface: feed a grain through a fissure to the
- ; first free pocket under a column. Search all columns if needed.
- inc recycled
- mov #48,j
-fissure:
- mov #2,yy
-seekair:
- callf readbit
- bz falling
- inc yy
- ld yy
- bne #32,seekair
- inc xx
- ld xx
- bne #48,seeknext
- mov #0,xx
-seeknext:
- dbnz j,fissure
+ bz dig_drop
+ inc col
+ ld col
+ bne #48,dig_scan_next
+ mov #0,col
+dig_scan_next:
+ dbnz j,dig_scan_top
+ ; A full top row needs the sparsest column to collapse before retrying.
+ callf collapse_sparse
  mov #0,acc
  ret
-falling:
+dig_drop:
+ ld col
+ st xx
+ mov #0,yy
+dig_fall:
  inc yy
  ld yy
- be #32,land
+ be #32,dig_land
  callf readbit
- bz falling
-land:
+ bz dig_fall
+dig_land:
  dec yy
+ ; Do not put a grain on another ant, this ant, or the source pixel.
+ callf occupied
+ bnz dig_pick_column
+ ld xx
+ st i
+ ld yy
+ st j
+ callf tail
+ ld xx
+ bne i,dig_check_head
+ ld yy
+ be j,dig_pick_column
+dig_check_head:
+ ld i
+ st xx
+ ld j
+ st yy
+ ld xx
+ bne hx,dig_place_grain
+ ld yy
+ be hy,dig_pick_column
+ ld nx
+ bne i,dig_place_grain
+ ld ny
+ be j,dig_pick_column
+dig_place_grain:
+ ld i
+ st xx
+ ld j
+ st yy
  callf flip
-removegrain:
  ld nx
  st xx
  ld ny
  st yy
  callf flip
  mov #1,acc
+ ret
+
+; Find the sparsest surface-open column to protect as the outside entrance.
+; Then choose the non-entrance column with the most empty cells below ground
+; and start the cave-in at maximum depth.
+collapse_sparse:
+ mov #255,entrycol
+ mov #0,cy
+ mov #0,col
+sparse_entry_column:
+ ld col
+ st xx
+ mov #10,yy
+ callf readbit
+ bnz sparse_entry_next
+ mov #0,i
+ mov #10,yy
+ mov #22,j
+sparse_entry_count:
+ ld col
+ st xx
+ callf readbit
+ bnz sparse_entry_solid
+ inc i
+sparse_entry_solid:
+ inc yy
+ dbnz j,sparse_entry_count
+ ld cy
+ sub i
+ bp psw,7,sparse_entry_best
+ br sparse_entry_next
+sparse_entry_best:
+ ld col
+ st entrycol
+ ld i
+ st cy
+sparse_entry_next:
+ inc col
+ ld col
+ bne #48,sparse_entry_column
+ mov #0,col
+ mov #0,cx
+ mov #0,copy
+ mov #0,moved
+sparse_center_column:
+ ld col
+ be entrycol,sparse_center_next
+ mov #0,i
+ mov #10,yy
+ mov #22,j
+sparse_center_count:
+ ld col
+ st xx
+ callf readbit
+ bnz sparse_center_soil
+ inc i
+sparse_center_soil:
+ inc yy
+ dbnz j,sparse_center_count
+ ld moved
+ bz sparse_center_best
+ ld copy
+ sub i
+ bp psw,7,sparse_center_best
+ br sparse_center_next
+sparse_center_best:
+ ld col
+ st cx
+ ld i
+ st copy
+ mov #1,moved
+sparse_center_next:
+ inc col
+ ld col
+ bne #48,sparse_center_column
+ ld moved
+ bz sparse_no_candidate
+ mov #31,cy
+ mov #1,mode
+ callf sandreset
+ ret
+sparse_no_candidate:
+ mov #0,acc
  ret
 
 ; Convert a 16-way heading to adjacent cell steps. Odd headings use a
@@ -1779,21 +1917,374 @@ step_even:
 step_ready:
  ret
 
+; Digging uses radius and side for soil-fall calculations. Preserve the ant's
+; own tail vector and fractional step phase across every ant-triggered dig.
+dig_preserve:
+ ld radius
+ st sxcompare
+ ld side
+ st edge
+ callf dig
+ st byteval
+ ld sxcompare
+ st radius
+ ld edge
+ st side
+ ld byteval
+ ret
+
+; Target byte is x-sector in the high nibble and y-sector in the low.
+; dir is brain mode: 0 needs a target, 1 follows tunnels, 2 digs.
+targetbrain:
+ mov #0,remaining
+ ld ptr
+ add #3
+ st probe
+ ld @r1
+ st byteval
+ ld byteval
+ bne #$ff,target_decode
+target_choose:
+ callf random
+ and #15
+ st sx
+ callf random
+ and #15
+ st sy
+ ld sx
+ clr1 psw,7
+ rolc
+ clr1 psw,7
+ rolc
+ clr1 psw,7
+ rolc
+ clr1 psw,7
+ rolc
+ st byteval
+ ld byteval
+ or sy
+ st byteval
+ ld ptr
+ add #3
+ st probe
+ ld byteval
+ st @r1
+ mov #0,dir
+ br target_decode
+target_decode:
+ ; Convert the X nibble into its sector center and find the wrapped dx.
+ ld byteval
+ and #240
+ clr1 psw,7
+ rorc
+ clr1 psw,7
+ rorc
+ clr1 psw,7
+ rorc
+ clr1 psw,7
+ rorc
+ st sx
+ ld sx
+ add sx
+ add sx
+ add #1
+ sub hx
+ st sx
+ ld sx
+ bp acc,7,target_dx_negative
+ ld sx
+ sub #25
+ bp psw,7,target_dx_abs
+ ld sx
+ sub #48
+ st sx
+ br target_dx_abs
+target_dx_negative:
+ ld sx
+ xor #255
+ inc acc
+ st sxcompare
+ ld sxcompare
+ sub #25
+ bp psw,7,target_dx_abs
+ mov #48,acc
+ sub sxcompare
+ st sx
+target_dx_abs:
+ ld sx
+ st sxcompare
+ bp acc,7,target_dx_negabs
+ br target_dy
+target_dx_negabs:
+ xor #255
+ inc acc
+ st sxcompare
+target_dy:
+ ; Clamp the coarse target row to ground level 10 through max depth 31.
+ ld byteval
+ and #15
+ st sy
+ ld sy
+ add sy
+ add #10
+ sub #32
+ bp psw,7,target_y_in_range
+ mov #31,acc
+ br target_y_ready
+target_y_in_range:
+ ld sy
+ add sy
+ add #10
+target_y_ready:
+ sub hy
+ st sy
+ ld sy
+ st tmp
+ bp acc,7,target_dy_negabs
+ br target_reach
+target_dy_negabs:
+ ld sy
+ xor #255
+ inc acc
+ st tmp
+target_reach:
+ ld sxcompare
+ sub #2
+ bp psw,7,target_check_y
+ br target_bearing
+target_check_y:
+ ld tmp
+ sub #2
+ bn psw,7,target_bearing
+ ld remaining
+ bnz target_reselect_far
+ jmpf target_arrived
+target_reselect_far:
+ ; A replacement target must be far enough away to make the ant leave.
+ mov #0,dir
+ mov #$ff,byteval
+ ld ptr
+ add #3
+ st probe
+ ld byteval
+ st @r1
+ mov #1,remaining
+ jmpf target_choose
+target_bearing:
+ ; Axial targets keep the exact cardinal bearing.
+ ld tmp
+ bz target_horizontal
+ ld sxcompare
+ bz target_vertical
+ ; Choose the nearest compass quadrant and its 22.5-degree neighbor.
+ ld sx
+ bp acc,7,target_left
+ ld sy
+ bp acc,7,target_up_right
+ ld sxcompare
+ bne tmp,target_dr_unequal
+ mov #2,heading
+ ret
+target_dr_unequal:
+ ld sxcompare
+ sub tmp
+ bp psw,7,target_dr_y
+ mov #1,heading
+ ret
+target_dr_y:
+ mov #3,heading
+ ret
+target_up_right:
+ ld sxcompare
+ bne tmp,target_ur_unequal
+ mov #14,heading
+ ret
+target_ur_unequal:
+ ld sxcompare
+ sub tmp
+ bp psw,7,target_ur_y
+ mov #15,heading
+ ret
+target_ur_y:
+ mov #13,heading
+ ret
+target_left:
+ ld sy
+ bp acc,7,target_up_left
+ ld sxcompare
+ bne tmp,target_dl_unequal
+ mov #6,heading
+ ret
+target_dl_unequal:
+ ld sxcompare
+ sub tmp
+ bp psw,7,target_dl_y
+ mov #7,heading
+ ret
+target_dl_y:
+ mov #5,heading
+ ret
+target_up_left:
+ ld sxcompare
+ bne tmp,target_ul_unequal
+ mov #10,heading
+ ret
+target_ul_unequal:
+ ld sxcompare
+ sub tmp
+ bp psw,7,target_ul_y
+ mov #9,heading
+ ret
+target_ul_y:
+ mov #11,heading
+ ret
+target_horizontal:
+ ld sx
+ bp acc,7,target_horizontal_left
+ mov #0,heading
+ ret
+target_horizontal_left:
+ mov #8,heading
+ ret
+target_vertical:
+ ld sy
+ bp acc,7,target_vertical_up
+ mov #4,heading
+ ret
+target_vertical_up:
+ mov #12,heading
+ ret
+target_arrived:
+ ; Clear a 3 by 2 rectangle centered on the worker, skipping open cells.
+ mov #2,attempt
+ mov #255,sy
+target_chamber_row:
+ ld hy
+ add sy
+ st yy
+ mov #255,sx
+ mov #3,width
+target_chamber_col:
+ ld hx
+ add sx
+ st xx
+ callf inside
+ bz target_chamber_next
+ callf readbit
+ bz target_chamber_next
+ callf dig_preserve
+bz target_clear
+target_chamber_next:
+ inc sx
+ dbnz width,target_chamber_col
+ inc sy
+ dbnz attempt,target_chamber_row
+target_clear:
+ ; Choose a fresh target immediately after reaching the old one.
+ mov #0,dir
+ mov #$ff,byteval
+ ld ptr
+ add #3
+ st probe
+ ld byteval
+ st @r1
+ mov #1,remaining
+ jmpf target_choose
+
+
+; Follow an open axis step toward the target when possible. If neither axis
+; has an open next cell, retain the direct bearing and let advance dig.
+axisroute:
+ ld heading
+ st byteval
+ ld radius
+ st width
+ ld side
+ st remaining
+ ld tmp
+ st row
+ ld sx
+ bp acc,7,axis_x_left
+ mov #0,attempt
+ br axis_y_heading
+axis_x_left:
+ mov #8,attempt
+axis_y_heading:
+ ld sy
+ bp acc,7,axis_y_up
+ mov #4,col
+ br axis_test_x
+axis_y_up:
+ mov #12,col
+axis_test_x:
+ ld sxcompare
+ bz axis_test_y
+ ld attempt
+ st heading
+ callf choose_step
+ ld radius
+ add #24
+ ldc
+ add hx
+ st xx
+ ld radius
+ add #32
+ ldc
+ add hy
+ st yy
+ callf inside
+ bz axis_test_y
+ callf occupied
+ bnz axis_test_y
+ callf readbit
+ bnz axis_test_y
+ br axisroute_success
+axis_test_y:
+ ld row
+ bz axisroute_blocked
+ ld col
+ st heading
+ callf choose_step
+ ld radius
+ add #24
+ ldc
+ add hx
+ st xx
+ ld radius
+ add #32
+ ldc
+ add hy
+ st yy
+ callf inside
+ bz axisroute_blocked
+ callf occupied
+ bnz axisroute_blocked
+ callf readbit
+ bnz axisroute_blocked
+ br axisroute_success
+axisroute_blocked:
+ ld byteval
+ st heading
+axisroute_success:
+ ld width
+ st radius
+ ld remaining
+ st side
+ ret
+
 advance:
  callf head
  callf readbit
  st buried
  bz looktail
- ; clear buried head before stepping
- callf dig
+ callf dig_preserve
  bzo stuck
 looktail:
  callf tail
  callf readbit
  or buried
  st buried
- ld dir
- st heading
+ callf targetbrain
  ld ptr
  bne sel,wander
  ld keys
@@ -1806,42 +2297,11 @@ looktail:
 unsteered:
  bp keys,4,travel
 wander:
- ; Draw uniformly from 0..99 by masking to 7 bits and rejecting 100..127.
- callf random
- and #127
- st attempt
- ld attempt
- sub #100
- bp psw,7,wander_ready
- br wander
-wander_ready:
- ld attempt
- sub #50
- bp psw,7,travel
- ld attempt
- sub #70
- bp psw,7,leftturn
- ld attempt
- sub #90
- bp psw,7,right
- ; The final ten outcomes turn around.
- br turnaround
-leftturn:
- dec heading
- br travel
-right:
- inc heading
- br travel
-turnaround:
- ld heading
- add #8
- st heading
- br travel
+ callf axisroute
 travel:
  ld heading
  and #15
  st heading
- ; Keep the prior tail direction and fractional phase until movement commits.
  ld radius
  st width
  ld side
@@ -1859,60 +2319,60 @@ travel:
  st yy
  callf inside
  bz rebound
- ld yy
- sub #6
- bp psw,7,rebound
  callf occupied
  bnz rebound
  callf readbit
  bz step
- ld buried
- bnz excavate
- ld ptr
- bne sel,chance
- bp keys,4,excavate
-chance:
- callf random
- and #3
- bnz noaction
-excavate:
- callf dig
+ callf dig_preserve
  bz rebound
-noaction:
-rebound:
- ; A blocked step does not move, rotate the tail, or reverse the heading.
- ld width
- st radius
- ld remaining
- st side
- br stuck
+ br step
 step:
  ld xx
  st hx
  ld yy
  st hy
- ld heading
- st dir
 stuck:
  ret
+rebound:
+ ld width
+ st radius
+ ld remaining
+ st side
+ ld ptr
+ be sel,rebound_selected
+ mov #0,dir
+ mov #$ff,byteval
+ ld ptr
+ add #3
+ st probe
+ ld byteval
+ st @r1
+ br stuck
+rebound_selected:
+ br stuck
 
 ; Probe around a random worker. 5x5 vacancy starts a cave-in.
 ; Otherwise a 3x3 room may hatch a new worker.
 habitat:
  ld tick
  and #3
- bnz done
+ bz habitat_check
+ ret
+habitat_check:
  callf choose
  callf unpack
  ld hx
  st cx
  ld hy
  st cy
+ ; Any fully open 5x5 habitat starts a cave-in immediately.
  mov #2,radius
  callf room
  bz birth
+ ; sand decrements its row counter before processing, so set the boundary
+ ; one row below the 5x5 area's lowest empty pixel.
  ld cy
- add #2
+ add #3
  st cy
  mov #1,mode
  callf sandreset
@@ -1944,6 +2404,13 @@ birth:
  callf occupied
  bnz done
  callf pack
+ inc ptr
+ inc ptr
+ inc ptr
+ mov #$ff,byteval
+ ld byteval
+ st @r0
+ inc limit
  inc limit
  inc limit
  inc limit
@@ -1954,8 +2421,6 @@ room:
  ld cy
  sub radius
  st yy
- sub #6
- bp psw,7,blocked
  ld radius
  add radius
  add #1
@@ -2016,6 +2481,8 @@ fullrow:
  st col
 sandcol:
  callf source
+ ld col
+ be entrycol,onward
  callf readbit
  bz onward
  inc yy
@@ -2071,7 +2538,11 @@ source:
  st xx
  ret
 landing:
- callf wrapx
+ ; Reject off-screen destinations before address() can wrap row 32 to row 0.
+ callf inside
+ bz wall
+ ld xx
+ be entrycol,wall
  ld cy
  sub yy
  st radius

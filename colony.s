@@ -1806,20 +1806,20 @@ looktail:
 unsteered:
  bp keys,4,travel
 wander:
- ; Draw uniformly from 0..100 by masking to 7 bits and rejecting 101..127.
+ ; Draw uniformly from 0..99 by masking to 7 bits and rejecting 100..127.
  callf random
  and #127
  st attempt
  ld attempt
- sub #101
+ sub #100
  bp psw,7,wander_ready
  br wander
 wander_ready:
  ld attempt
- sub #75
+ sub #65
  bp psw,7,travel
  ld attempt
- sub #87
+ sub #82
  bp psw,7,leftturn
  ld attempt
  sub #99

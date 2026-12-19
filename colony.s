@@ -1149,8 +1149,7 @@ menu_start:
  jmpf simulation_frame
 
 
-; Event requests play short, distinct Timer 1 patterns. Collapse drops use a
-; separate LFSR to make rough, changing pitches without perturbing simulation RNG.
+; Event requests play short, distinct Timer 1 patterns. Collapse uses the lowest event pitch.
 sounddrop:
  ld mode
  bnz soundcollapse
@@ -1185,30 +1184,15 @@ soundcollapse:
  bz soundcollapse_unmuted
  ret
 soundcollapse_unmuted:
- ld sfxrng
- clr1 psw,7
- rorc
- st sfxrng
- bn psw,7,sfxnoise_ready
- ld sfxrng
- xor #$b4
- st sfxrng
-sfxnoise_ready:
- ld sfxrng
- and #7
- add #80
- ldc
- st t1lr
- ld sfxrng
- and #7
- add #84
- ldc
- st t1lc
+ ; Match the colony's lowest pitch, also used for the low birth/drop note.
+ mov #$c0,t1lr
+ mov #$d0,t1lc
  mov #0,sfxkind
  mov #0,sfxpending
  mov #1,sfxlen
  mov #$50,t1cnt
  ret
+
 sfxclock:
  ld sfxlen
  bnz sfxclock_live

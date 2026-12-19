@@ -1780,51 +1780,15 @@ dig_place_grain:
  mov #1,acc
  ret
 
-; Find the sparsest surface-open column to protect as the outside entrance.
-; Then choose the non-entrance column with the most empty cells below ground
-; and start the cave-in at maximum depth.
+; Choose the column with the most empty cells below ground and start the
+; cave-in there at maximum depth.
 collapse_sparse:
  mov #255,entrycol
- mov #0,cy
- mov #0,col
-sparse_entry_column:
- ld col
- st xx
- mov #10,yy
- callf readbit
- bnz sparse_entry_next
- mov #0,i
- mov #10,yy
- mov #22,j
-sparse_entry_count:
- ld col
- st xx
- callf readbit
- bnz sparse_entry_solid
- inc i
-sparse_entry_solid:
- inc yy
- dbnz j,sparse_entry_count
- ld cy
- sub i
- bp psw,7,sparse_entry_best
- br sparse_entry_next
-sparse_entry_best:
- ld col
- st entrycol
- ld i
- st cy
-sparse_entry_next:
- inc col
- ld col
- bne #48,sparse_entry_column
  mov #0,col
  mov #0,cx
  mov #0,copy
  mov #0,moved
 sparse_center_column:
- ld col
- be entrycol,sparse_center_next
  mov #0,i
  mov #10,yy
  mov #22,j
@@ -1920,17 +1884,49 @@ step_ready:
 ; Digging uses radius and side for soil-fall calculations. Preserve the ant's
 ; own tail vector and fractional step phase across every ant-triggered dig.
 dig_preserve:
+ ; Each ant may excavate once every four colony ticks. Open movement remains
+ ; available each tick, and ant slots are staggered across the four phases.
+ ld moved
+ bnz dig_preserve_skip
+ callf dig_ready
+ bz dig_preserve_skip
  ld radius
  st sxcompare
  ld side
  st edge
  callf dig
  st byteval
+ bz dig_preserve_restore
+ mov #1,moved
+dig_preserve_restore:
  ld sxcompare
  st radius
  ld edge
  st side
  ld byteval
+ ret
+dig_preserve_skip:
+ ; Distinguish a scheduled wait from a failed soil drop. Callers must hold
+ ; position without treating the wait as a blocked/rebound step.
+ mov #2,acc
+ ret
+
+dig_ready:
+ ld ptr
+ and #12
+ clr1 psw,7
+ rorc
+ clr1 psw,7
+ rorc
+ and #3
+ st tmp
+ ld tick
+ and #3
+ bne tmp,dig_not_ready
+ mov #1,acc
+ ret
+dig_not_ready:
+ mov #0,acc
  ret
 
 ; Target byte is x-sector in the high nibble and y-sector in the low.
@@ -2158,6 +2154,7 @@ target_arrived:
  ; Clear a 3 by 2 rectangle centered on the worker, skipping open cells.
  mov #2,attempt
  mov #255,sy
+ mov #0,buried
 target_chamber_row:
  ld hy
  add sy
@@ -2172,14 +2169,19 @@ target_chamber_col:
  bz target_chamber_next
  callf readbit
  bz target_chamber_next
+ mov #1,buried
  callf dig_preserve
-bz target_clear
+ bnz target_chamber_done
+ ld mode
+ bnz target_chamber_done
 target_chamber_next:
  inc sx
  dbnz width,target_chamber_col
  inc sy
  dbnz attempt,target_chamber_row
 target_clear:
+ ld buried
+ bnz target_chamber_done
  ; Choose a fresh target immediately after reaching the old one.
  mov #0,dir
  mov #$ff,byteval
@@ -2190,6 +2192,9 @@ target_clear:
  st @r1
  mov #1,remaining
  jmpf target_choose
+target_chamber_done:
+ mov #2,moved
+ ret
 
 
 ; Follow an open axis step toward the target when possible. If neither axis
@@ -2273,11 +2278,13 @@ axisroute_success:
  ret
 
 advance:
+ mov #0,moved
  callf head
  callf readbit
  st buried
  bz looktail
  callf dig_preserve
+ be #2,stuck
  bzo stuck
 looktail:
  callf tail
@@ -2285,6 +2292,8 @@ looktail:
  or buried
  st buried
  callf targetbrain
+ ld moved
+ be #2,stuck
  ld ptr
  bne sel,wander
  ld keys
@@ -2324,6 +2333,7 @@ travel:
  callf readbit
  bz step
  callf dig_preserve
+ be #2,stuck
  bz rebound
  br step
 step:
@@ -2351,7 +2361,7 @@ rebound:
 rebound_selected:
  br stuck
 
-; Probe around a random worker. 5x5 vacancy starts a cave-in.
+; Probe around a random worker. 4x4 vacancy starts a cave-in.
 ; Otherwise a 3x3 room may hatch a new worker.
 habitat:
  ld tick
@@ -2365,12 +2375,11 @@ habitat_check:
  st cx
  ld hy
  st cy
- ; Any fully open 5x5 habitat starts a cave-in immediately.
- mov #2,radius
- callf room
+ ; Any fully open wrapped 4x4 habitat starts a cave-in immediately.
+ callf room4
  bz birth
- ; sand decrements its row counter before processing, so set the boundary
- ; one row below the 5x5 area's lowest empty pixel.
+ ; sand decrements its row counter before processing; this puts the boundary
+ ; one row below the 4x4 area's lowest empty pixel.
  ld cy
  add #3
  st cy
@@ -2446,6 +2455,28 @@ roomcol:
 blocked:
  mov #0,acc
  ret
+room4:
+ mov #4,i
+ mov #4,attempt
+ ld cy
+ sub #1
+ st yy
+room4row:
+ mov #4,j
+ ld cx
+ sub #1
+ st xx
+room4col:
+ callf inside
+ bz blocked
+ callf readbit
+ bnz blocked
+ inc xx
+ dbnz j,room4col
+ inc yy
+ dbnz i,room4row
+ mov #1,acc
+ ret
 
 ; Exclusive avalanche. Exactly one source row per frame.
 ; Sweep state persists across frames; reset only between sweeps.
@@ -2475,14 +2506,13 @@ sand:
 savewidth:
  st width
 fullrow:
- ld width
- st remaining
- ld leftedge
- st col
+ ; Visit every wrapped X exactly once; conecheck keeps this row's triangle.
+ mov #0,col
+ mov #48,remaining
 sandcol:
  callf source
- ld col
- be entrycol,onward
+ callf conecheck
+ bz onward
  callf readbit
  bz onward
  inc yy
@@ -2518,8 +2548,10 @@ onward:
  bz rowend
  inc col
  ld col
- bne #48,sandcol
- mov #0,col
+ st xx
+ callf wrapx
+ ld xx
+ st col
  br sandcol
 rowend:
  ld row
@@ -2536,13 +2568,41 @@ source:
  st yy
  ld col
  st xx
+ callf wrapx
+ ret
+conecheck:
+ ; Keep only sources within the row's circular X radius from the center.
+ ld xx
+ sub cx
+ bp psw,7,cone_negative
+ br cone_distance
+cone_negative:
+ ld cx
+ sub xx
+cone_distance:
+ st tmp
+ sub #24
+ bp psw,7,cone_short
+ mov #48,acc
+ sub tmp
+ br cone_radius
+cone_short:
+ ld tmp
+cone_radius:
+ st tmp
+ ld cy
+ sub row
+ sub tmp
+ bp psw,7,cone_outside
+ mov #1,acc
+ ret
+cone_outside:
+ mov #0,acc
  ret
 landing:
  ; Reject off-screen destinations before address() can wrap row 32 to row 0.
  callf inside
  bz wall
- ld xx
- be entrycol,wall
  ld cy
  sub yy
  st radius

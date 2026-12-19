@@ -26,7 +26,7 @@ The source now includes the splash page, four-farm menu, 16-way autonomous movem
 ## Falling excavated soil
 
 - Each excavation releases its removed pixel at a random open top-row column; it falls until supported. If the entire top row is occupied, the least-filled column is selected as the cave-in center.
-- If no top-row X is available, the non-entrance column with the most missing pixels becomes the center at row 31. Every habitat probe that finds a fully open 5 × 5 area starts a collapse
+- If no top-row X is available, the column with the most missing pixels becomes the center at row 31. Every habitat probe that finds a fully open wrapped 4 × 4 area starts a collapse
 
 
 ## Deeper surface

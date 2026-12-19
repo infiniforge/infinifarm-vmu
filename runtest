@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+D=${1:?Pass the path to a built vemulator-libretro checkout}
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mapfile -d '' objects < <(find "$D" -name '*.o' ! -name main.o -print0)
+g++ -std=c++11 -I"$D" -I"$D/libretro-common/include" test.cpp "${objects[@]}" -o "$tmp/checkants"
+"$tmp/checkants"

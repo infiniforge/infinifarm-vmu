@@ -92,6 +92,10 @@ seq1=42
 ants=$40
 ; Four bytes per ant: packed body, last-step state, packed target X/Y.
 endants=$94
+; Row caches share the flash staging area, rebuilt every collapse frame.
+sandsrc=$94
+sanddst=$9a
+sandmask=$a0
 .org 0
  jmpf boot
 ; BIOS flash page wrappers. The ROM returns to the next flash address.
@@ -222,6 +226,7 @@ screen_farms:
  jmpf farmscreen
 simulation_frame:
  bno pad,6,mode_exit
+ callf sample_controls
  callf overlay
  callf sfxclock
  ld mode
@@ -291,7 +296,14 @@ alive:
  inc ptr
 checkend:
  ld mode
- bnz render
+ bz colony_continue
+ ; A full-top fallback is requested inside advance(). Its callers still use
+ ; moved and row as ant scratch, so initialize only after advance and pack
+ ; return. Otherwise chamber completion (moved=2) truncates the next sweep.
+ mov #0,moved
+ callf sandreset
+ br render
+colony_continue:
  ld ptr
  bne limit,nextant
  callf habitat
@@ -326,6 +338,7 @@ enter_farms:
  mov #0,frames
  mov #0,old
  callf drawbitmap
+ callf draw_slot_statuses
  callf menu_cursor
  jmpf wait
 farmscreen:
@@ -634,6 +647,7 @@ setpage_high:
  st $7e
  mov #0,$7d
  mov #$80,ptr
+ mov #1,xbnk
  ret
 
 terrainread:
@@ -645,7 +659,7 @@ terrainread:
 terrainread_row:
  ld byteval
  sub #6
- bn psw,7,terrainread_done
+ bp psw,7,terrainread_done
  st byteval
  inc yy
  br terrainread_row
@@ -661,6 +675,9 @@ terrainread_done:
  st xx
  callf address
  ld @r2
+ st tmp
+ mov #1,xbnk
+ ld tmp
  ret
 
 savemeta:
@@ -710,28 +727,10 @@ load_copy_zero:
  ld seq0
  st seq
 load_restore:
- ; Restore terrain from first two pages.
- mov #0,page
- callf setpage
- callf read_flash_page
- mov #0,pageidx
- mov #$84,ptr
-load_p0:
- ld @r0
- callf terrainwrite
- inc pageidx
- ld pageidx
- bne #124,load_p0
+ ; Read the ant payload first; repaint terrain after all saved state is restored.
  mov #1,page
  callf setpage
  callf read_flash_page
- mov #$80,ptr
-load_p1_terrain:
- ld pageidx
- callf terrainwrite
- inc pageidx
- ld pageidx
- bne #192,load_p1_terrain
  ; Restore 84 ant bytes and 18 state bytes from pages 1 and 2.
  mov #$c4,ptr
  mov #ants,probe
@@ -794,10 +793,49 @@ load_p2_ants:
  mov #0,sfxpending
  mov #0,sfxlen
  mov #0,old
+ ; Older snapshots store moved as a boolean. Restart a saved slide from its
+ ; original floor so no changed lower rows can be skipped on restoration.
+ ld mode
+ bz load_collapse_ready
+ mov #0,moved
+ callf sandreset
+load_collapse_ready:
+ ; Repaint all saved terrain bytes after loading simulation state.
+ callf render_loaded_terrain
+ ; The first live frame removes overlays, so seed them over the restored map.
+ callf overlay
  mov #1,acc
  ret
 load_failed:
  mov #0,acc
+ ret
+
+; Render all 192 terrain bytes from flash: 124 from page 0, then 68 from page 1.
+render_loaded_terrain:
+ mov #0,page
+ callf setpage
+ callf read_flash_page
+ mov #$84,ptr
+ mov #0,pageidx
+render_terrain_p0:
+ ld @r0
+ callf terrainwrite
+ inc ptr
+ inc pageidx
+ ld pageidx
+ bne #124,render_terrain_p0
+ mov #1,page
+ callf setpage
+ callf read_flash_page
+ mov #$80,ptr
+ mov #124,pageidx
+render_terrain_p1:
+ ld @r0
+ callf terrainwrite
+ inc ptr
+ inc pageidx
+ ld pageidx
+ bne #192,render_terrain_p1
  ret
 
 validatecopy:
@@ -877,7 +915,7 @@ terrainwrite:
 terrainwrite_row:
  ld byteval
  sub #6
- bn psw,7,terrainwrite_done
+ bp psw,7,terrainwrite_done
  st byteval
  inc yy
  br terrainwrite_row
@@ -894,6 +932,7 @@ terrainwrite_done:
  callf address
  ld tmp
  st @r2
+ mov #1,xbnk
  ret
 
 loadmeta:
@@ -1022,6 +1061,73 @@ draw_byte_read:
  bne #32,drawrow
  ret
 
+; Refresh each farm's EMPTY/SAVED label from its validated flash copies.
+draw_slot_statuses:
+ ld slot
+ st cy
+ mov #0,cx
+draw_slot_check:
+ ld cx
+ st slot
+ mov #0,copy
+ callf validatecopy
+ bnz draw_slot_saved
+ mov #1,copy
+ callf validatecopy
+ st buried
+ br draw_slot_text
+draw_slot_saved:
+ mov #1,buried
+draw_slot_text:
+ ; Status text starts at X=28, four pixels into the three-byte region at X=24.
+ ld slot
+ add slot
+ st yy
+ ld yy
+ add yy
+ add slot
+ add slot
+ add #7
+ st yy
+ mov #5,i
+draw_slot_row:
+ mov #3,j
+ mov #0,attempt
+ mov #24,xx
+draw_slot_byte:
+ ld buried
+ bz draw_slot_empty_base
+ mov #$10,trl
+ br draw_slot_base_ready
+draw_slot_empty_base:
+ mov #0,trl
+draw_slot_base_ready:
+ mov #$32,trh
+ ld attempt
+ ldc
+ st tmp
+ mov #0,trl
+ mov #$30,trh
+ callf address
+ ld tmp
+ st @r2
+ mov #1,xbnk
+ ld xx
+ add #8
+ st xx
+ ld attempt
+ add #3
+ st attempt
+ dbnz j,draw_slot_byte
+ inc yy
+ dbnz i,draw_slot_row
+ inc cx
+ ld cx
+ bne #4,draw_slot_check
+ ld cy
+ st slot
+ ret
+
 menu_cursor:
  ld slot
  be #0,cursor0
@@ -1060,7 +1166,7 @@ menu_control:
  xor #255
  and keys
  st edge
- ld edge
+ ld keys
  bz menu_entropy_done
  callf input_entropy
 menu_entropy_done:
@@ -1133,6 +1239,7 @@ clear_slot:
  callf clear_slot_copy
  mov #0,old
  callf drawbitmap
+ callf draw_slot_statuses
  callf menu_cursor
  ret
 clear_slot_copy:
@@ -1151,7 +1258,11 @@ clear_slot_fill:
  callf write_flash_page
  ret
 menu_start:
+ ; Restore a valid snapshot, or initialize a fresh farm if neither copy passes.
+ callf load_slot
+ bnz menu_start_ready
  callf initfarm
+menu_start_ready:
  ; Do not block startup on flash writes; autosave_tick saves after 100 frames.
  mov #0,screen
  mov #0,autosave
@@ -1305,7 +1416,7 @@ soundstop:
  ret
 
 
-; Controller timing/state perturbs the simulation LFSR on each fresh input.
+; Held controller state and timing perturb the simulation LFSR each frame.
 input_entropy:
  ld seed
  xor keys
@@ -1557,7 +1668,7 @@ choose:
  sub limit
  bn psw,7,choose
  ret
-control:
+sample_controls:
  ld pad
  xor #255
  and #63
@@ -1568,12 +1679,16 @@ control:
  xor #255
  and keys
  st edge
- ld edge
- bz control_entropy_done
+ ; Mix held input each frame, including slides, before any RNG draws.
+ ld keys
+ bz sample_controls_done
  callf input_entropy
-control_entropy_done:
+sample_controls_done:
  ld keys
  st old
+ ret
+control:
+ ld keys
  bz released
  ; A long B hold mutes. Any later fresh press unmutes; release alone does not.
  ld muted
@@ -1820,8 +1935,8 @@ sparse_center_next:
  ld moved
  bz sparse_no_candidate
  mov #31,cy
+ ; Defer sweep initialization to checkend, after the ant caller unwinds.
  mov #1,mode
- callf sandreset
  ret
 sparse_no_candidate:
  mov #0,acc
@@ -2279,6 +2394,27 @@ axisroute_success:
 
 advance:
  mov #0,moved
+ ld ptr
+ bne sel,advance_autonomous
+ ; A selected worker belongs to the controller until deselection/timeout.
+ ; Bypass target selection, chamber digging and autonomous routing entirely.
+ ld keys
+ and #15
+ add #64
+ ldc
+ be #16,controlled_no_direction
+ st heading
+ jmpf travel
+controlled_no_direction:
+ bp keys,4,controlled_forward
+ ret
+controlled_forward:
+ ; A alone uses this worker's stored body direction, not another ant's heading.
+ ld radius
+ add radius
+ st heading
+ jmpf travel
+advance_autonomous:
  callf head
  callf readbit
  st buried
@@ -2294,18 +2430,6 @@ looktail:
  callf targetbrain
  ld moved
  be #2,stuck
- ld ptr
- bne sel,wander
- ld keys
- and #15
- add #64
- ldc
- be #16,unsteered
- st heading
- br travel
-unsteered:
- bp keys,4,travel
-wander:
  callf axisroute
 travel:
  ld heading
@@ -2384,6 +2508,7 @@ habitat_check:
  add #3
  st cy
  mov #1,mode
+ mov #0,moved
  callf sandreset
  ret
 birth:
@@ -2478,46 +2603,154 @@ room4col:
  mov #1,acc
  ret
 
-; Exclusive avalanche. Exactly one source row per frame.
-; Sweep state persists across frames; reset only between sweeps.
-; Each source row is one cell wider per side than the row below.
+; Exclusive avalanche. cy is the fixed cone floor; moved is the deepest
+; changed destination + 1. Later sweeps skip the unchanged lower suffix.
 sandreset:
- mov #0,moved
  ld cy
  st row
- ld cx
- st leftedge
- mov #1,width
+ ld moved
+ bz sandreset_ready
+ sub row
+ bn psw,7,sandreset_ready
+ ld moved
+ st row
+sandreset_ready:
+ mov #0,moved
  ret
 sand:
  dec row
- ld width
- be #48,fullrow
- dec leftedge
- ld leftedge
+ ; A bottom-edge 4x4 room can set the exclusive floor to 32. Row 31
+ ; has no destination: LCD address(32) aliases sky row 0, so skip it.
+ ld row
+ bne #31,sand_onscreen
+ jmpf sand_rowend
+sand_onscreen:
+ ld cy
+ sub row
+ st radius
+ add radius
+ add #1
+ st width
+ sub #48
+ bp psw,7,sand_width_ready
+ mov #48,width
+sand_width_ready:
+ ld cx
+ sub radius
  st xx
  callf wrapx
  ld xx
  st leftedge
- ld width
- add #2
- bne #49,savewidth
- mov #48,acc
-savewidth:
- st width
-fullrow:
- ; Visit every wrapped X exactly once; conecheck keeps this row's triangle.
- mov #0,col
+ ; Cache both LCD rows; address handles the bank seam at row 16.
+ mov #0,xx
+ ld row
+ st yy
+ callf address
+ mov #sandsrc,probe
+ callf sand_load_six
+ ld sandsrc
+ or sandsrc+1
+ or sandsrc+2
+ or sandsrc+3
+ or sandsrc+4
+ or sandsrc+5
+ bnz sand_source_nonempty
+ jmpf sand_rowend
+sand_source_nonempty:
+ inc yy
+ callf address
+ mov #sanddst,probe
+ callf sand_load_six
+ ld sanddst
+ and sanddst+1
+ and sanddst+2
+ and sanddst+3
+ and sanddst+4
+ and sanddst+5
+ xor #255
+ bnz sand_destination_open
+ jmpf sand_rowend
+sand_destination_open:
+ mov #sandmask,probe
+ mov #6,j
+sand_clear_masks:
+ mov #0,@r1
+ inc probe
+ dbnz j,sand_clear_masks
+ ; The destination cone is one pixel narrower on either side.
+ ld radius
+ dec acc
+ st radius
+ add radius
+ add #1
+ st remaining
+ sub #48
+ bp psw,7,sand_mask_width_ready
  mov #48,remaining
+sand_mask_width_ready:
+ ld cx
+ sub radius
+ st xx
+ callf wrapx
+sand_mask_bit:
+ ; yy currently names the destination row, so sand_address returns sanddst.
+ callf sand_address
+ ld probe
+ add #6
+ st probe
+ ld mask
+ or @r1
+ st @r1
+ inc xx
+ callf wrapx
+ dbnz remaining,sand_mask_bit
+ ; Eight straight falls per byte: src & ~dst & destination cone.
+ mov #0,i
+sand_vertical:
+ ld i
+ add #sanddst
+ st probe
+ ld @r1
+ xor #255
+ st tmp
+ ld i
+ add #sandmask
+ st probe
+ ld @r1
+ and tmp
+ st tmp
+ ld i
+ add #sandsrc
+ st probe
+ ld @r1
+ and tmp
+ st byteval
+ bz sand_vertical_next
+ xor @r1
+ st @r1
+ ld probe
+ add #6
+ st probe
+ ld byteval
+ or @r1
+ st @r1
+ callf sand_changed
+sand_vertical_next:
+ inc i
+ ld i
+ bne #6,sand_vertical
+ ld leftedge
+ st col
+ ld width
+ st remaining
 sandcol:
- callf source
- callf conecheck
- bz onward
- callf readbit
+ ld row
+ st yy
+ ld col
+ st xx
+ callf sand_read
  bz onward
  inc yy
- callf landing
- bz drop
  callf random
  and #1
  bz firstleft
@@ -2537,23 +2770,37 @@ diagonal:
  callf landing
  bnz onward
 drop:
- callf flip
- callf source
- callf flip
- callf sounddrop
- mov #1,moved
-onward:
- dec remaining
- ld remaining
- bz rowend
- inc col
+ ld mask
+ or @r1
+ st @r1
  ld col
  st xx
- callf wrapx
- ld xx
- st col
- br sandcol
-rowend:
+ ld row
+ st yy
+ callf sand_address
+ ld mask
+ xor @r1
+ st @r1
+ callf sand_changed
+onward:
+ inc col
+ ld col
+ bne #48,sand_next_column
+ mov #0,col
+sand_next_column:
+ dbnz remaining,sandcol
+ ; Commit twelve bytes rather than addressing and flipping individual pixels.
+ mov #0,xx
+ ld row
+ st yy
+ callf address
+ mov #sandsrc,probe
+ callf sand_store_six
+ inc yy
+ callf address
+ mov #sanddst,probe
+ callf sand_store_six
+sand_rowend:
  ld row
  bnz still
  ld moved
@@ -2563,72 +2810,77 @@ settled:
  mov #0,mode
 still:
  ret
-source:
+sand_changed:
+ ld moved
+ bnz sand_changed_done
  ld row
- st yy
- ld col
- st xx
+ add #2
+ st moved
+sand_changed_done:
+ ret
+sand_load_six:
+ mov #6,j
+sand_load_byte:
+ ld @r2
+ st @r1
+ inc lcd
+ inc probe
+ dbnz j,sand_load_byte
+ ret
+sand_store_six:
+ mov #6,j
+sand_store_byte:
+ ld @r1
+ st @r2
+ inc lcd
+ inc probe
+ dbnz j,sand_store_byte
+ ret
+; Cached bit address: yy is row or row+1, xx wraps at the horizontal seam.
+sand_address:
  callf wrapx
- ret
-conecheck:
- ; Keep only sources within the row's circular X radius from the center.
  ld xx
- sub cx
- bp psw,7,cone_negative
- br cone_distance
-cone_negative:
- ld cx
- sub xx
-cone_distance:
- st tmp
- sub #24
- bp psw,7,cone_short
- mov #48,acc
- sub tmp
- br cone_radius
-cone_short:
- ld tmp
-cone_radius:
- st tmp
- ld cy
- sub row
- sub tmp
- bp psw,7,cone_outside
- mov #1,acc
+ ror
+ ror
+ ror
+ and #7
+ add #sandsrc
+ st probe
+ ld yy
+ be row,sand_source_address
+ ld probe
+ add #6
+ st probe
+sand_source_address:
+ ld xx
+ and #7
+ add #16
+ ldc
+ st mask
  ret
-cone_outside:
- mov #0,acc
+sand_read:
+ callf sand_address
+ and @r1
  ret
 landing:
- ; Reject off-screen destinations before address() can wrap row 32 to row 0.
- callf inside
+ ; Cached destination cone mask replaces repeated distance calculations.
+ callf sand_address
+ ld probe
+ add #6
+ st probe
+ ld mask
+ and @r1
  bz wall
- ld cy
- sub yy
- st radius
- ld xx
- sub cx
- bn psw,7,positive
- ld cx
- sub xx
-positive:
- st tmp
- sub #24
- bp psw,7,shortdistance
- mov #48,acc
- sub tmp
- br comparecone
-shortdistance:
- ld tmp
-comparecone:
- sub radius
- bz valid
- bn psw,7,wall
-valid:
- jmpf readbit
+ ld probe
+ sub #6
+ st probe
+ ld mask
+ and @r1
+ ret
 wall:
  mov #1,acc
  ret
+
 .cnop 0,$200
 ; Runtime lookup tables are moved past executable code to make room for the
 ; fixed VMU BIOS flash-call vectors at $0100 and $0120. TR points at $3000.
@@ -2668,6 +2920,12 @@ farm_menu_bitmap:
 .byte $00, $00, $00, $00, $00, $00, $e4, $ca, $0a, $0e, $ac, $ea, $8a, $ae, $0a, $08
 .byte $ea, $4a, $ce, $ce, $0e, $0c, $ec, $44, $8a, $aa, $02, $08, $a8, $44, $8a, $aa
 .byte $02, $0e, $a8, $44, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+.org $3200
+status_empty:
+.byte $0e,$ac,$ea,$08,$ea,$4a,$0c,$ec,$44,$08,$a8,$44,$0e,$a8,$44
+.byte $00
+status_saved:
+.byte $06,$4a,$ec,$08,$aa,$8a,$04,$ea,$ca,$02,$aa,$8a,$0c,$a4,$ec
 .org $4000
 ; Four farms, each with two three-page snapshots for safe alternating saves.
 .byte $ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff,$ff

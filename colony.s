@@ -90,8 +90,18 @@ valid1=40
 seq0=41
 seq1=42
 ants=$40
-; Four bytes per ant: packed body, last-step state, packed target X/Y.
+; Four bytes per ant: three packed body/state bytes and one target X/Y byte.
 endants=$94
+antbytes=endants-ants
+snapshot_p0terrain=124
+snapshot_p1terrain=192-snapshot_p0terrain
+snapshot_p1ants=128-snapshot_p1terrain
+snapshot_p2ants=antbytes-snapshot_p1ants
+snapshot_meta=18
+snapshot_p2payload=snapshot_p2ants+snapshot_meta
+; Bank 0: $10..$63 holds ants across BIOS staging, below flag $6e and
+; the stack ($80 upwards). Bank-0 r1 is independent of bank-1 r1.
+antshadow=$10
 ; Row caches share the flash staging area, rebuilt every collapse frame.
 sandsrc=$94
 sanddst=$9a
@@ -430,9 +440,49 @@ read_flash_page:
  ret
 
 ; Flash snapshots; Each farm has two six-page copies: 3 pages per snapshot, alternating.
-; Payload = 192 terrain bytes, 64 ant bytes, and 18 simulation fields.
+; Payload = 192 terrain bytes, 84 ant bytes, and 18 simulation fields.
 ; Page 0 is committed last, so a torn write leaves the prior copy usable.
+; The BIOS parameter bytes $7c..$7f and buffer $80..$ff alias bank-1 ants.
+; Shadow all records before staging; never serialize ants from that buffer.
+shadow_ants:
+ mov #0,psw
+ mov #antshadow,probe
+ mov #2,psw
+ mov #ants,probe
+ mov #antbytes,i
+shadow_ants_loop:
+ ld @r1
+ mov #0,psw
+ st @r1
+ inc probe
+ mov #2,psw
+ inc probe
+ dbnz i,shadow_ants_loop
+ ret
+restore_ants:
+ mov #0,psw
+ mov #antshadow,probe
+ mov #2,psw
+ mov #ants,probe
+ mov #antbytes,i
+restore_ants_loop:
+ mov #0,psw
+ ld @r1
+ inc probe
+ mov #2,psw
+ st @r1
+ inc probe
+ dbnz i,restore_ants_loop
+ ret
+shadow_next:
+ mov #0,psw
+ ld @r1
+ inc probe
+ mov #2,psw
+ ret
+
 save_slot:
+ callf shadow_ants
  ; Select the inactive copy and advance the snapshot sequence.
  ld slotcopy
  xor #1
@@ -444,10 +494,10 @@ save_slot:
  mov #0,page
  callf setpage
  mov #$80,ptr
- mov #0,byteval
+ mov #0,acc
  st @r0
  inc ptr
- mov #1,byteval
+ mov #1,acc
  st @r0
  inc ptr
  ld slot
@@ -467,7 +517,7 @@ save_p0_loop:
  inc ptr
  inc pageidx
  ld pageidx
- bne #124,save_p0_loop
+ bne #snapshot_p0terrain,save_p0_loop
  ; Flash BIOS write requires RC oscillator at 1/6; restore display clock afterward.
  callf write_flash_page
  bz save_write_ok_1
@@ -476,7 +526,7 @@ save_write_ok_1:
  ; Page 1 holds terrain bytes 124..191 and the first 60 ant bytes.
  mov #1,page
  callf setpage
- mov #124,pageidx
+ mov #snapshot_p0terrain,pageidx
 save_p1_terrain:
  ld pageidx
  callf terrainread
@@ -487,15 +537,16 @@ save_p1_terrain:
  inc pageidx
  ld pageidx
  bne #192,save_p1_terrain
- mov #ants,probe
- mov #60,i
+ mov #0,psw
+ mov #antshadow,probe
+ mov #2,psw
+ mov #snapshot_p1ants,i
 save_p1_ants:
- ld @r1
+ callf shadow_next
  st @r0
  add checksum
  st checksum
  inc ptr
- inc probe
  dbnz i,save_p1_ants
  ; Flash BIOS write requires RC oscillator at 1/6; restore display clock afterward.
  callf write_flash_page
@@ -506,15 +557,16 @@ save_write_ok_2:
  mov #2,page
  callf setpage
  mov #$80,ptr
- mov #ants+60,probe
- mov #24,i
+ mov #0,psw
+ mov #antshadow+snapshot_p1ants,probe
+ mov #2,psw
+ mov #snapshot_p2ants,i
 save_p2_ants:
- ld @r1
+ callf shadow_next
  st @r0
  add checksum
  st checksum
  inc ptr
- inc probe
  dbnz i,save_p2_ants
  mov #limit,probe
  callf savemeta
@@ -561,7 +613,7 @@ save_p2_ants:
  mov #$5a,acc
  st @r0
  inc ptr
-mov #83,i
+ mov #128-snapshot_p2payload-3,i
 save_p2_fill:
  mov #$ff,acc
  st @r0
@@ -596,7 +648,7 @@ save_p0_commit:
  inc ptr
  inc pageidx
  ld pageidx
- bne #124,save_p0_commit
+ bne #snapshot_p0terrain,save_p0_commit
  ; Flash BIOS write requires RC oscillator at 1/6; restore display clock afterward.
  callf write_flash_page
  bz save_write_ok_4
@@ -604,9 +656,11 @@ save_p0_commit:
 save_write_ok_4:
  ld copy
  st slotcopy
+ callf restore_ants
  callf overlay
  ret
 save_failed:
+ callf restore_ants
  callf overlay
  ret
 
@@ -709,7 +763,7 @@ load_slot:
  ld seq1
  sub seq0
  bz load_copy_zero
- bp psw,7,load_copy_one
+ bn acc,7,load_copy_one
  br load_copy_zero
 load_try_one:
  ld valid1
@@ -732,9 +786,9 @@ load_restore:
  callf setpage
  callf read_flash_page
  ; Restore 84 ant bytes and 18 state bytes from pages 1 and 2.
- mov #$c4,ptr
+ mov #$80+snapshot_p1terrain,ptr
  mov #ants,probe
- mov #60,i
+ mov #snapshot_p1ants,i
 load_ants:
  ld @r0
  st @r1
@@ -745,8 +799,8 @@ load_ants:
  callf setpage
  callf read_flash_page
  mov #$80,ptr
- mov #ants+60,probe
- mov #24,i
+ mov #ants+snapshot_p1ants,probe
+ mov #snapshot_p2ants,i
 load_p2_ants:
  ld @r0
  st @r1
@@ -801,7 +855,9 @@ load_p2_ants:
  callf sandreset
 load_collapse_ready:
  ; Repaint all saved terrain bytes after loading simulation state.
+ callf shadow_ants
  callf render_loaded_terrain
+ callf restore_ants
  ; The first live frame removes overlays, so seed them over the restored map.
  callf overlay
  mov #1,acc
@@ -823,12 +879,12 @@ render_terrain_p0:
  inc ptr
  inc pageidx
  ld pageidx
- bne #124,render_terrain_p0
+ bne #snapshot_p0terrain,render_terrain_p0
  mov #1,page
  callf setpage
  callf read_flash_page
  mov #$80,ptr
- mov #124,pageidx
+ mov #snapshot_p0terrain,pageidx
 render_terrain_p1:
  ld @r0
  callf terrainwrite
@@ -839,6 +895,13 @@ render_terrain_p1:
  ret
 
 validatecopy:
+ callf shadow_ants
+ callf validatecopy_payload
+ st byteval
+ callf restore_ants
+ ld byteval
+ ret
+validatecopy_payload:
  mov #0,seq
  mov #0,page
  callf setpage
@@ -865,7 +928,7 @@ validate_p0:
  inc ptr
  inc lcd
  ld lcd
- bne #124,validate_p0
+ bne #snapshot_p0terrain,validate_p0
  mov #1,page
  callf setpage
  callf read_flash_page
@@ -881,7 +944,7 @@ validate_p1:
  callf setpage
  callf read_flash_page
  mov #$80,ptr
- mov #42,i
+ mov #snapshot_p2payload,i
 validate_p2sum:
  ld @r0
  add checksum
@@ -1185,7 +1248,6 @@ menu_entropy_done:
  bne #8,menu_done
  mov #2,bmuted
  callf clear_slot
- mov #2,bmuted
  ret
 menu_a_release:
  ld bmuted
@@ -1232,11 +1294,13 @@ menu_moved:
  callf menu_cursor
  ret
 clear_slot:
+ callf shadow_ants
  ; Invalidate both committed snapshots for this selected farm.
  mov #0,copy
  callf clear_slot_copy
  mov #1,copy
  callf clear_slot_copy
+ callf restore_ants
  mov #0,old
  callf drawbitmap
  callf draw_slot_statuses

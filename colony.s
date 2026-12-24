@@ -444,6 +444,7 @@ read_flash_page:
 ; Page 0 is committed last, so a torn write leaves the prior copy usable.
 ; The BIOS parameter bytes $7c..$7f and buffer $80..$ff alias bank-1 ants.
 ; Shadow all records before staging; never serialize ants from that buffer.
+; Shadow helpers clobber bank-1 probe/i and bank-0 r1; PSW=2 selects RAM bank 1.
 shadow_ants:
  mov #0,psw
  mov #antshadow,probe
@@ -759,7 +760,7 @@ load_slot:
  bz load_try_one
  ld valid1
  bz load_copy_zero
- ; Pick copy 1 only if its sequence is newer by less than 128.
+ ; Pick copy 1 only for wrapped delta 1..127; ties and delta 128 prefer copy 0.
  ld seq1
  sub seq0
  bz load_copy_zero

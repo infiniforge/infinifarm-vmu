@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
   rom.resize(fread(rom.data(), 1, rom.size(), f)); fclose(f);
   Machine machine(rom);
   auto &v = machine.v; auto m = machine.m;
-  int checks = 0;
+  int checks = 0, sequenceChecks = 0;
   for (int slot = 0; slot < 4; ++slot) {
     Ants previousAnts{};
     Terrain previousTerrain{};
@@ -114,6 +114,29 @@ int main(int argc, char **argv) {
         assert(fallback.ants() == previousAnts && readTerrain(fallback.v) == previousTerrain);
         v.flash->writeByte_RAW(base, marker);
       }
+      if (slot == 0 && revision == 1) {
+        // Header sequences are outside the payload checksum. Exercise the
+        // actual load path with both valid copies at wrap/sign boundaries.
+        const std::array<std::array<int, 2>, 14> pairs{{
+          {{10,11}}, {{11,10}}, {{255,0}}, {{0,255}}, {{255,1}}, {{1,255}},
+          {{0,0}}, {{255,255}}, {{0,127}}, {{0,128}}, {{0,129}},
+          {{128,0}}, {{129,0}}, {{250,5}}
+        }};
+        for (const auto &pair : pairs) {
+          for (unsigned b = 0; b < persisted.size(); ++b) persisted[b] = v.flash->getByte(b);
+          persisted[0x4003] = pair[0];
+          persisted[0x4183] = pair[1];
+          Machine boundary(persisted);
+          boundary.m[56] = slot; boundary.run(3);
+          const int delta = (pair[1]-pair[0]) & 255;
+          const int chosen = delta > 0 && delta < 128;
+          assert(boundary.m[45] == 1 && boundary.m[57] == chosen);
+          assert(boundary.m[58] == pair[chosen]);
+          assert(boundary.ants() == (chosen == savedCopy ? expected : previousAnts));
+          assert(readTerrain(boundary.v) == (chosen == savedCopy ? overlaid : previousTerrain));
+          ++sequenceChecks;
+        }
+      }
       for (int failedWrite = 1; failedWrite <= 4; ++failedWrite) {
         m[57] = savedCopy; m[58] = savedSequence; m[47] = failedWrite;
         machine.run(2);
@@ -140,5 +163,6 @@ int main(int argc, char **argv) {
     }
     machine.run(3); assert(m[45] == 0 && machine.ants() == beforeClear);
   }
+  printf("%d sequence boundary cases passed.\n", sequenceChecks);
   printf("%d snapshot round trips across all four slots passed; ant preservation, flash layout, power-cycle loads, corruption rejection and clear passed.\n", checks);
 }

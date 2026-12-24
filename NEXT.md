@@ -1,36 +1,30 @@
-# Version 2 status
+# Status and remaining verification
 
-The source now includes the splash page, four-farm menu, 16-way autonomous movement with eight-way player steering, procedural event audio/muting, alternating flash snapshots, and 100-frame autosaves. Farm selection now starts a fresh colony directly, and autosaves every 100 frames. Temporary 16-tick diagnostic pings have been removed. Flash writes now use the BIOS completion mode, reset the table pointer and RAM bank after BIOS calls, and verify each page before committing; runtime verification remains pending.
+Current behavior and build instructions are maintained in [README.md](README.md).
 
-## Build and verification
-- Build with `waterbear assemble colony.s -o colony.vms`.
-- The regression fixture decodes four-byte ant records, but it has not been run.
-- Verify BIOS flash reads/writes and persistence across restart in VeMUlator and on a VMU. The app reserves 24 pages beginning at ROM offset `$4000`; compatibility with flash allocation and BIOS variants remains to be confirmed.
-- Verify Timer 1 pitch and mute behavior on hardware. The emulator may not produce audible PWM.
-- Verify splash/menu timing, farm switching, D-pad mapping, 16-way cadence, and seam collision behavior.
+## Implemented
 
-## Target-driven ant behavior
+- Splash screen and four-farm menu with idle start, saved-slot indicators and hold-A clearing.
+- Up to 21 workers with persistent targets, autonomous 16-way movement, eight-way player steering and 3 × 2 target chambers.
+- Terrain beginning at row 10, soil-preserving excavation and exclusive cave-in sweeps with shortened subsequent passes.
+- Procedural event tones, B-hold muting and held-input random-seed updates.
+- Alternating three-page snapshots, 100-simulation-frame autosaves and saving on the live simulation's VMU exit path.
+- Preservation of ant records across BIOS staging and correct newest-copy selection across sequence rollover.
 
-- Ant records now use four bytes; the packed target point shares no space with the body vector or age.
-- Autonomous workers choose between following tunnels and digging toward a persistent target. They derive a 16-way bearing from each target. Any blocking dirt is excavated, and reaching a target opens a 3 × 2 chamber before choosing a new, distant target. The deprecated movement mode no longer gates digging.
-- Flash snapshots now serialize all 84 ant bytes; page 2 carries the remaining 24 ant bytes and 18 state bytes before the checksum trailer.
-- The emulator regression fixture uses the new four-byte stride; run it before relying on runtime behavior.
+## Verified in the emulator
 
+The focused suites passed for build 65 against the local VeMUlator core:
 
-## Latest behavior update
+- 550 collapse cases, including bottom-edge rooms and both collapse trigger paths.
+- Controller movement, selected-worker idle behavior, A-facing movement, autonomous resumption, seed updates and selection timeout.
+- 24 snapshot round trips across all four slots, all 84 ant bytes and 18 simulation fields, alternating copies, sequence rollover and 14 sequence-boundary cases, flash-only restarts, corruption rejection, prior-copy fallback, 96 injected write failures and clearing both copies.
 
-- Near-target excavation now clears a 3 × 2 room and selects the next target.
-- Workers prefer an open target-directed X step, then Y; if neither is open, they dig along the direct bearing.
+These fixtures drive selected assembly entry points; they do not establish complete startup-to-gameplay behavior or physical VMU BIOS behavior.
 
+## Remaining work
 
-## Falling excavated soil
-
-- Each excavation releases its removed pixel at a random open top-row column; it falls until supported. If the entire top row is occupied, the least-filled column is selected as the cave-in center.
-- If no top-row X is available, the column with the most missing pixels becomes the center at row 31. Every habitat probe that finds a fully open wrapped 4 × 4 area starts a collapse
-
-
-## Deeper surface
-
-- Farm terrain now begins at row 10; the open entry shaft and starter chamber move down with it. Target rows and collapse scans use the same boundary.
-
-- Ground row 10 is used only when generating terrain; ant movement may use all screen rows. Target Y is clamped to rows 10–31, and targets inside dirt remain valid.
+- Update the legacy `runtest` / `test.cpp` full-simulation harness for the splash/menu, numbered ROMs, initial soil count and shortened collapse sweeps, then run it against the current source.
+- Verify splash/menu timing, saved-status display, farm switching and hold-A clearing through the normal application flow.
+- Verify flash persistence and reserved-page allocation on a physical VMU, including BIOS variants and interrupted writes.
+- Verify Timer 1 pitch, volume and mute behavior on hardware.
+- Verify InfiniPlay launch, input and save persistence with the released ROM.

@@ -162,6 +162,69 @@ int main(int argc, char **argv) {
               assert(final[(y + 1) * 48 + nx]);
           }
   }
+  auto setGround = [&](unsigned char value) {
+    m[61] = value;
+    m[60] = 9;
+    int ins = 0;
+    while (m[60] != 1) {
+      v.cpu->processInstruction(false);
+      assert(++ins < 100000);
+    }
+  };
+  auto scanGround = [&]() {
+    m[60] = 8;
+    int ins = 0;
+    while (m[60] != 1) {
+      v.cpu->processInstruction(false);
+      assert(++ins < 100000);
+    }
+    return m[63];
+  };
+  Map surface{};
+  setGround(17);
+  for (int x = 0; x < 48; x++)
+    surface[10 * 48 + x] = 1;
+  // The shared level is the lowest point among the columns' topmost soil.
+  for (int y = 10; y < 20; y++)
+    surface[y * 48 + 5] = 0;
+  surface[20 * 48 + 5] = 1;
+  for (int y = 10; y < 15; y++)
+    surface[y * 48 + 6] = 0;
+  surface[15 * 48 + 6] = 1;
+  for (int y = 0; y < 32; y++)
+    surface[y * 48 + 7] = 0; // Empty columns do not affect the result.
+  writeMap(v, surface);
+  setGround(17);
+  int groundValue = scanGround();
+  if (groundValue != 20)
+    std::fprintf(stderr, "ground scan expected 20, got %d\n", groundValue);
+  assert(groundValue == 20);
+  // Rising surface: every nonempty column's first soil is at row 10.
+  for (int y = 0; y < 32; y++)
+    surface[y * 48 + 5] = 0;
+  surface[10 * 48 + 5] = 1;
+  surface[10 * 48 + 6] = 1;
+  writeMap(v, surface);
+  assert(scanGround() == 10);
+  // Falling surface and empty columns: use the deepest topmost point.
+  for (int y = 10; y < 19; y++)
+    surface[y * 48 + 5] = 0;
+  surface[19 * 48 + 5] = 1;
+  writeMap(v, surface);
+  assert(scanGround() == 19);
+  // Entirely empty terrain retains the previous level.
+  surface.fill(0);
+  writeMap(v, surface);
+  setGround(17);
+  assert(scanGround() == 17);
+  // A bottom-only column cannot pull a valid surface down to row 31.
+  surface[31 * 48 + 47] = 1;
+  for (int x = 0; x < 48; x++)
+    surface[10 * 48 + x] = 1;
+  writeMap(v, surface);
+  assert(scanGround() == 10);
+  printf("Ground regressions passed: rising/falling profile, empty columns, "
+         "empty world and bottom-only shaft floor.\n");
   printf("550 collapses: %d rows, %d shortened passes, %lld instructions, %lld "
          "CPU cycles\n",
          rows, shrinks, instructions, cycles);

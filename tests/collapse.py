@@ -32,8 +32,23 @@ collapse_test_loop:
  be #5,collapse_test_advance
  be #6,collapse_test_control
  be #7,collapse_test_sample
+ be #8,collapse_test_ground
+ be #9,collapse_test_ground_set
  bne #2,collapse_test_loop
  callf sand
+collapse_test_ground:
+ callf ground_recalc
+ mov #0,psw
+ ld ground
+ mov #2,psw
+ st byteval
+ br collapse_test_complete
+collapse_test_ground_set:
+ ld pageidx
+ mov #0,psw
+ st ground
+ mov #2,psw
+ br collapse_test_complete
 collapse_test_complete:
  mov #1,page
  br collapse_test_loop

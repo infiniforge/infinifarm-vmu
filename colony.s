@@ -102,6 +102,9 @@ snapshot_p2payload=snapshot_p2ants+snapshot_meta
 ; Bank 0: $10..$63 holds ants across BIOS staging, below flag $6e and
 ; the stack ($80 upwards). Bank-0 r1 is independent of bank-1 r1.
 antshadow=$10
+; Persistent shared surface value in bank 0, outside the snapshot shadow.
+ground=$64
+surfaceclock=$65
 ; Row caches share the flash staging area, rebuilt every collapse frame.
 sandsrc=$94
 sanddst=$9a
@@ -316,6 +319,7 @@ checkend:
 colony_continue:
  ld ptr
  bne limit,nextant
+ callf surface_tick
  callf habitat
 render:
  callf ensure_one_ant
@@ -858,6 +862,10 @@ load_collapse_ready:
  ; Repaint all saved terrain bytes after loading simulation state.
  callf shadow_ants
  callf render_loaded_terrain
+ callf ground_recalc
+ mov #0,psw
+ mov #0,surfaceclock
+ mov #2,psw
  callf restore_ants
  ; The first live frame removes overlays, so seed them over the restored map.
  callf overlay
@@ -1022,6 +1030,11 @@ initfarm:
  mov #0,moved
  mov #0,cx
  mov #0,cy
+ mov #10,acc
+ mov #0,psw
+ st ground
+ mov #0,surfaceclock
+ mov #2,psw
  mov #0,seq
  mov #1,slotcopy
  ld slot
@@ -1077,6 +1090,7 @@ nest:
  inc xx
  ld xx
  bne #26,nest
+ callf ground_recalc
  callf overlay
  ret
 
@@ -1960,6 +1974,171 @@ dig_place_grain:
  mov #1,acc
  ret
 
+; Rebuild the surface from the lowest of all columns' topmost soil cells.
+; Empty columns do not contribute. Bottom-edge-only columns are ignored so
+; a lone floor pixel cannot pull the shared ground down to row 31.
+; Called after each completed moving collapse sweep and when loading a farm.
+ground_recalc:
+ mov #0,copy
+ mov #0,sxcompare
+ mov #0,col
+ground_column:
+ ld col
+ st xx
+ mov #0,yy
+ground_row:
+ callf readbit
+ bnz ground_found
+ inc yy
+ ld yy
+ bne #32,ground_row
+ br ground_next_column
+ground_found:
+ ld yy
+ be #31,ground_next_column
+ mov #1,sxcompare
+ ld copy
+ sub yy
+ bp psw,7,ground_new_low
+ br ground_next_column
+ground_new_low:
+ ld yy
+ st copy
+ground_next_column:
+ inc col
+ ld col
+ bne #48,ground_column
+ ld sxcompare
+ bz ground_recalc_done
+ ld copy
+ be #31,ground_recalc_done
+ mov #0,psw
+ st ground
+ mov #2,psw
+ground_recalc_done:
+ ret
+
+ground_get:
+ mov #0,psw
+ ld ground
+ mov #2,psw
+ ret
+
+; Run one full-width surface pass every 48 normal colony ticks.
+surface_tick:
+ mov #0,psw
+ inc surfaceclock
+ ld surfaceclock
+ be #48,surface_tick_due
+ mov #2,psw
+ ret
+surface_tick_due:
+ mov #0,surfaceclock
+ mov #2,psw
+ ld tick
+ and #1
+ st side
+ callf surface_smooth
+ ret
+
+; Visit each column's exposed topmost soil once. Prefer vertical settling,
+; then roll one cell toward the already-visited side so a grain cannot move
+; twice during the same pass. Alternate scan direction with the colony tick.
+surface_smooth:
+ mov #0,moved
+surface_scan_again:
+ ld side
+ bnz surface_scan_right_start
+ mov #0,col
+surface_scan_left:
+ callf surface_column
+ inc col
+ ld col
+ bne #48,surface_scan_left
+ br surface_scan_done
+surface_scan_right_start:
+ mov #47,col
+surface_scan_right:
+ callf surface_column
+ ld col
+ bz surface_scan_done
+ dec col
+ br surface_scan_right
+surface_scan_done:
+ ld moved
+ bz surface_smooth_done
+ callf ground_recalc
+ ld side
+ xor #1
+ st side
+ mov #0,moved
+ br surface_scan_again
+surface_smooth_done:
+ mov #0,moved
+ ret
+
+surface_column:
+ ld col
+ st xx
+ mov #0,yy
+surface_find_top:
+ callf readbit
+ bnz surface_top_found
+ inc yy
+ ld yy
+ bne #32,surface_find_top
+ ret
+surface_top_found:
+ ld col
+ st i
+ ld yy
+ st j
+ inc yy
+ ld yy
+ be #32,surface_column_done
+ ld i
+ st xx
+ callf readbit
+ bz surface_vertical
+ ; A left-to-right scan may roll left; right-to-left may roll right.
+ ld side
+ bnz surface_try_right
+ ld i
+ bz surface_column_done
+ st xx
+ dec xx
+ br surface_try_diagonal
+surface_try_right:
+ ld i
+ be #47,surface_column_done
+ st xx
+ inc xx
+surface_try_diagonal:
+ callf readbit
+ bnz surface_column_done
+ br surface_move
+surface_vertical:
+ ld i
+ st xx
+surface_move:
+ ; ptr=255 makes occupied() check every live ant record.
+ mov #255,ptr
+ callf occupied
+ st tmp
+ ld limit
+ st ptr
+ ld tmp
+ bnz surface_column_done
+ callf flip
+ ld i
+ st xx
+ ld j
+ st yy
+ callf flip
+ mov #1,moved
+surface_column_done:
+ ret
+
 ; Choose the column with the most empty cells below ground and start the
 ; cave-in there at maximum depth.
 collapse_sparse:
@@ -2196,7 +2375,8 @@ target_dx_negabs:
  inc acc
  st sxcompare
 target_dy:
- ; Clamp the coarse target row to ground level 10 through max depth 31.
+ ; Keep autonomous targets spread through the normal farm depth. A single
+ ; deep surface notch must not pin every worker to the bottom rows.
  ld byteval
  and #15
  st sy
@@ -2870,6 +3050,7 @@ sand_rowend:
  bnz still
  ld moved
  bz settled
+ callf ground_recalc
  jmpf sandreset
 settled:
  mov #0,mode

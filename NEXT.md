@@ -7,13 +7,14 @@ Current behavior and build instructions are maintained in [README.md](README.md)
 - Splash screen and four-farm menu with idle start, saved-slot indicators and hold-A clearing.
 - Up to 21 workers with persistent targets, autonomous 16-way movement, eight-way player steering and 3 × 2 target chambers.
 - Terrain beginning at row 10, soil-preserving excavation and exclusive cave-in sweeps with shortened subsequent passes.
+- A full-width surface settling pass every 48 colony ticks. It alternates scan direction and repeats until no topsoil moves.
 - Procedural event tones, B-hold muting and held-input random-seed updates.
 - Alternating three-page snapshots, 100-simulation-frame autosaves and saving on the live simulation's VMU exit path.
 - Preservation of ant records across BIOS staging and correct newest-copy selection across sequence rollover.
 
 ## Verified in the emulator
 
-The focused suites passed for build 65 against the local VeMUlator core:
+The focused suites passed for build 70 against the local VeMUlator core. Build 80 includes the later periodic surface settling pass and assembled successfully; the focused suites have not been rerun against build 80.
 
 - 550 collapse cases, including bottom-edge rooms and both collapse trigger paths.
 - Controller movement, selected-worker idle behavior, A-facing movement, autonomous resumption, seed updates and selection timeout.
